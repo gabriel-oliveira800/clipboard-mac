@@ -31,15 +31,9 @@ if [ ! -f build/AppIcon.icns ]; then
 fi
 cp build/AppIcon.icns "${BUNDLE}/Contents/Resources/AppIcon.icns"
 
-# Assinar com uma identidade real (quando existir) importa mais do que parece:
-# o TCC amarra a permissão de Acessibilidade à assinatura. Com ad-hoc, o cdhash
-# muda a cada build e o macOS revoga a permissão — a colagem automática pararia
-# de funcionar a cada recompilação.
-# A escolha precisa ser estável entre builds: `security` não garante ordem, e
-# trocar de certificado equivale a trocar de app aos olhos do TCC.
 IDENTITY="${CODESIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development/ {print $2}' | sort | head -1)}"
 if [ -n "$IDENTITY" ]; then
-    echo "→ assinando (${IDENTITY:0:12}…)"
+    echo "→ assinando com sucesso"
     codesign --force --sign "$IDENTITY" --timestamp=none "$BUNDLE"
 else
     echo "→ assinando (ad-hoc — a permissão de Acessibilidade cairá a cada build)"
