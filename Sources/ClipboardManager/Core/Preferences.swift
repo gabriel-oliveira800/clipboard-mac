@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import Security
 
 /// Limites fixos de retenção. Não são configuráveis nesta primeira versão
 /// por decisão de escopo: não adicionar configurações desnecessárias.
@@ -24,6 +25,9 @@ final class Preferences: ObservableObject {
         static let hotKeyModifiers = "hotKeyModifiers"
         static let launchAtLogin = "launchAtLogin"
         static let pasteOnSelect = "pasteOnSelect"
+        static let keySource = "keySource"
+        static let keyFilePath = "keyFilePath"
+        static let keySalt = "keySalt"
     }
 
     private let defaults: UserDefaults
@@ -61,6 +65,27 @@ final class Preferences: ObservableObject {
     /// Depende da permissão de Acessibilidade.
     @Published var pasteOnSelect: Bool { didSet { defaults.set(pasteOnSelect, forKey: Key.pasteOnSelect) } }
 
+    /// De onde vem a chave que cifra o histórico. Escrito pelo `HistoryManager`
+    /// só **depois** de a reencriptação dar certo — trocar a preferência sem
+    /// reencriptar deixaria a base ilegível na próxima abertura.
+    @Published private(set) var keySource: KeySource {
+        didSet { defaults.set(keySource.rawValue, forKey: Key.keySource) }
+    }
+
+    /// Caminho do arquivo de chave, quando `keySource == .file`.
+    @Published private(set) var keyFilePath: String {
+        didSet { defaults.set(keyFilePath, forKey: Key.keyFilePath) }
+    }
+
+    /// Sal da derivação, criado uma vez por instalação. Não é segredo — existe
+    /// para que a mesma senha gere chaves diferentes em instalações diferentes.
+    let keySalt: Data
+
+    func applyKeySource(_ source: KeySource, filePath: String) {
+        keySource = source
+        keyFilePath = source == .file ? filePath : ""
+    }
+
     private init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         defaults.register(defaults: [
@@ -70,8 +95,22 @@ final class Preferences: ObservableObject {
             Key.hotKeyCode: Int(HotKeyCombo.default.keyCode),
             Key.hotKeyModifiers: Int(HotKeyCombo.default.modifiers),
             Key.launchAtLogin: false,
-            Key.pasteOnSelect: true
+            Key.pasteOnSelect: true,
+            Key.keySource: KeySource.automatic.rawValue,
+            Key.keyFilePath: ""
         ])
+
+        if let stored = defaults.data(forKey: Key.keySalt), stored.count == 32 {
+            keySalt = stored
+        } else {
+            var fresh = Data(count: 32)
+            _ = fresh.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }
+            defaults.set(fresh, forKey: Key.keySalt)
+            keySalt = fresh
+        }
+        keySource = KeySource(rawValue: defaults.string(forKey: Key.keySource) ?? "") ?? .automatic
+        keyFilePath = defaults.string(forKey: Key.keyFilePath) ?? ""
+
         let storedRemember = defaults.integer(forKey: Key.remember)
         let resolvedRemember = Preferences.rememberOptions.contains(storedRemember) ? storedRemember : 80
         let storedDisplay = defaults.integer(forKey: Key.display)

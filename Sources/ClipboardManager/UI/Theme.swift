@@ -4,6 +4,10 @@ import SwiftUI
 enum Theme {
     static let accent = Color(red: 0.42, green: 0.36, blue: 0.98)
 
+    /// Credencial. Sobrepõe a cor do tipo — um segredo precisa se destacar do
+    /// resto da lista antes de qualquer leitura de conteúdo.
+    static let secret = Color(red: 0.95, green: 0.48, blue: 0.24)
+
     static let panelWidth: CGFloat = 384
     static let panelMaxHeight: CGFloat = 560
     static let cornerRadius: CGFloat = 14

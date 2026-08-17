@@ -4,7 +4,11 @@ import Combine
 /// Escreve texto na área de transferência do sistema. Abstraído para manter
 /// o Core livre de AppKit.
 protocol PasteboardWriting: AnyObject {
-    func write(_ text: String)
+    /// `concealed` marca a escrita como sensível para **outros** gerenciadores
+    /// de clipboard, pela mesma convenção nspasteboard.com que respeitamos na
+    /// captura. Colar uma credencial daqui não deve semeá-la no histórico
+    /// de mais ninguém.
+    func write(_ text: String, concealed: Bool)
 }
 
 /// Coração do app: aplica o modelo de retenção e mantém a UI alimentada.
@@ -47,7 +51,11 @@ final class HistoryManager: ObservableObject {
 
     init(preferences: Preferences = .shared, storageURL: URL = HistoryManager.defaultStorageURL, pasteboard: PasteboardWriting? = nil) {
         self.preferences = preferences
-        self.persistent = SQLiteStorage(url: storageURL)
+        self.persistent = SQLiteStorage(url: storageURL, vault: SecretVault.resolve(
+            source: preferences.keySource,
+            filePath: preferences.keyFilePath,
+            salt: preferences.keySalt
+        ))
         self.pasteboard = pasteboard
 
         if !preferences.recordHistory {
@@ -94,7 +102,7 @@ final class HistoryManager: ObservableObject {
     // MARK: - Ações sobre itens
 
     func copy(_ item: ClipboardItem) {
-        pasteboard?.write(item.content)
+        pasteboard?.write(item.content, concealed: item.isSecret)
     }
 
     func togglePin(_ item: ClipboardItem) {
@@ -247,6 +255,67 @@ final class HistoryManager: ObservableObject {
 
     /// Bytes usados pelo histórico não fixado em disco.
     var persistentBytes: Int { persistent.unpinnedBytes() }
+
+    /// `false` quando o `SecretVault` não abriu: sem chave não gravamos nada,
+    /// porque a alternativa seria gravar em claro.
+    var isVaultAvailable: Bool { persistent.isReady }
+
+    // MARK: - Troca da chave de criptografia
+
+    enum KeyChangeOutcome {
+        case success(migrated: Int, dropped: Int)
+        case failure(String)
+    }
+
+    /// Troca a fonte da chave e reescreve o histórico com ela.
+    ///
+    /// `material` é o caminho do arquivo ou a senha, conforme a fonte; em
+    /// `.automatic` é ignorado e a chave nova é sorteada.
+    ///
+    /// A ordem aqui é deliberada: reencripta **antes** de gravar a chave nova
+    /// no Keychain, e se a gravação falhar desfaz a reencriptação. O estado que
+    /// não pode existir é "base cifrada com uma chave que ninguém guardou".
+    func changeKey(to source: KeySource, material: String) async -> KeyChangeOutcome {
+        guard isVaultAvailable else {
+            return .failure("O histórico não está aberto — não há o que reencriptar.")
+        }
+
+        // Segurar o cofre anterior é o que torna o desfazer possível: `commit`
+        // apaga a entrada do Keychain antes de gravar a nova, então rederivar a
+        // chave antiga depois da falha já não seria viável.
+        let previousSource = preferences.keySource
+        let previousVault = persistent.vault
+
+        // Fora da main thread: PBKDF2 com 210 mil iterações leva ~200 ms, e
+        // esta chamada vem de um clique na janela de preferências.
+        let salt = preferences.keySalt
+        let newVault: SecretVault
+        do {
+            newVault = try await Task.detached(priority: .userInitiated) {
+                try SecretVault.prepare(source: source, material: material, salt: salt)
+            }.value
+        } catch {
+            return .failure(error.localizedDescription)
+        }
+
+        guard let result = persistent.reencrypt(to: newVault) else {
+            return .failure("Falha ao reencriptar. Nada foi alterado: o histórico continua com a chave atual.")
+        }
+
+        do {
+            try newVault.commit(for: source)
+        } catch {
+            if let previousVault {
+                _ = persistent.reencrypt(to: previousVault)
+                try? previousVault.commit(for: previousSource)
+            }
+            return .failure(error.localizedDescription)
+        }
+
+        preferences.applyKeySource(source, filePath: material)
+        reload()
+        return .success(migrated: result.migrated, dropped: result.dropped)
+    }
 
     private func observePreferences() {
         preferences.$recordHistory

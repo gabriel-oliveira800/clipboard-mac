@@ -6,6 +6,34 @@ import SwiftUI
 final class PanelState: ObservableObject {
     @Published var selectedIndex: Int = 0
 
+    /// Itens cuja visibilidade foi **invertida em relação ao padrão** nesta
+    /// abertura do painel.
+    ///
+    /// Guardamos a inversão, e não "está revelado", porque o padrão depende do
+    /// item: credencial nasce oculta, o resto nasce visível. Um único conjunto
+    /// atende os dois sentidos — revelar um token e esconder um texto comum são
+    /// a mesma operação.
+    ///
+    /// Mora aqui, e não em `@State` da linha, por dois motivos: o `LazyVStack`
+    /// recria a view ao rolar (o olho piscaria sozinho) e o `PanelController`
+    /// precisa zerar tudo ao fechar — revelar é sempre temporário, senão o
+    /// mascaramento vira decoração depois do primeiro clique.
+    @Published private(set) var toggledIDs: Set<UUID> = []
+
+    /// Credencial oculta por padrão, demais itens visíveis; o toggle inverte.
+    func isMasked(_ item: ClipboardItem) -> Bool {
+        item.isSecret != toggledIDs.contains(item.id)
+    }
+
+    func toggleVisibility(_ id: UUID) {
+        if toggledIDs.remove(id) == nil { toggledIDs.insert(id) }
+    }
+
+    func resetVisibility() {
+        guard !toggledIDs.isEmpty else { return }
+        toggledIDs.removeAll()
+    }
+
     func clampSelection(count: Int) {
         guard count > 0 else { selectedIndex = 0; return }
         selectedIndex = min(max(selectedIndex, 0), count - 1)
@@ -107,7 +135,9 @@ struct ClipboardPanelView: View {
                                 item: item,
                                 isSelected: index == state.selectedIndex,
                                 shortcutIndex: index < 9 ? index + 1 : nil,
+                                isMasked: state.isMasked(item),
                                 onCopy: { onCopy(item) },
+                                onToggleVisibility: { state.toggleVisibility(item.id) },
                                 onTogglePin: { history.togglePin(item) },
                                 onDelete: { delete(item) }
                             )

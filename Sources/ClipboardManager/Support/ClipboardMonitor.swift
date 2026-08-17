@@ -49,11 +49,20 @@ final class ClipboardMonitor: PasteboardWriting {
 
     /// Escreve na área de transferência sem que a própria escrita vire
     /// um novo item de histórico.
-    func write(_ text: String) {
+    ///
+    /// Com `concealed`, anexa o mesmo marcador que fazemos questão de respeitar
+    /// na captura: outro gerenciador de clipboard rodando junto não deve
+    /// arquivar a credencial que acabamos de colar.
+    func write(_ text: String, concealed: Bool) {
         pasteboard.clearContents()
+        if concealed {
+            pasteboard.setData(Data(), forType: Self.concealedType)
+        }
         pasteboard.setString(text, forType: .string)
         lastChangeCount = pasteboard.changeCount
     }
+
+    private static let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
 
     // MARK: - Interno
 

@@ -7,15 +7,24 @@ import Foundation
 struct ClipboardItem: Identifiable, Hashable {
     let id: UUID
     let content: String
-    /// Hash do conteúdo — usado para deduplicação sem comparar strings longas.
+    /// Hash do conteúdo para deduplicação **em memória**, sem comparar strings
+    /// longas. Não vai para o disco: o SQLite guarda um HMAC chaveado, gerado
+    /// pelo `SecretVault` (ver `SQLiteStorage.insert`).
     let contentHash: String
     let copiedAt: Date
     /// Data/hora em que o item foi fixado. `nil` = não fixado.
     var pinnedAt: Date?
     /// Tamanho em bytes (UTF-8) usado pelas regras de retenção por tamanho.
     let byteSize: Int
+    /// Classificação de credencial, resolvida **uma vez na criação**.
+    ///
+    /// Calcular sob demanda seria mais barato de escrever e caro de rodar: a
+    /// lista relê `secret` a cada redesenho de linha, e o detector varre até
+    /// 4 KB por item.
+    let secret: SecretDetection?
 
     var isPinned: Bool { pinnedAt != nil }
+    var isSecret: Bool { secret != nil }
 
     init(id: UUID = UUID(), content: String, copiedAt: Date = Date(), pinnedAt: Date? = nil) {
         self.id = id
@@ -24,15 +33,7 @@ struct ClipboardItem: Identifiable, Hashable {
         self.copiedAt = copiedAt
         self.pinnedAt = pinnedAt
         self.byteSize = content.utf8.count
-    }
-
-    init(id: UUID, content: String, contentHash: String, copiedAt: Date, pinnedAt: Date?, byteSize: Int) {
-        self.id = id
-        self.content = content
-        self.contentHash = contentHash
-        self.copiedAt = copiedAt
-        self.pinnedAt = pinnedAt
-        self.byteSize = byteSize
+        self.secret = SecretDetector.detect(in: content)
     }
 
     static func hash(of content: String) -> String {
@@ -42,6 +43,18 @@ struct ClipboardItem: Identifiable, Hashable {
     }
 
     // MARK: - Apresentação
+
+    /// Prévia com o olho fechado. Para credencial, mantém o prefixo público,
+    /// que já a identifica (`glpat-••••`) sem revelar nada; para o resto, só
+    /// bolinhas — qualquer item pode ser ocultado, não só os segredos.
+    ///
+    /// A quantidade de bolinhas é **fixa** de propósito: proporcional ao
+    /// tamanho real, ela entregaria o comprimento do segredo de graça.
+    var maskedPreview: String {
+        let dots = String(repeating: "•", count: 12)
+        guard let hint = secret?.hint, !hint.isEmpty else { return dots }
+        return hint + dots
+    }
 
     /// Texto de uma linha para a lista (sem quebras, sem indentação sobrando).
     var preview: String {

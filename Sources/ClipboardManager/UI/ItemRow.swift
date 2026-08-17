@@ -11,23 +11,35 @@ import SwiftUI
 ///    faixa da direita tem largura fixa. Quando elas apareciam só no hover, o
 ///    layout mudava justamente no instante do clique — e como fixar reordena a
 ///    lista, o botão sob o cursor passava a pertencer a outro item.
+///
+/// O olho de visibilidade existe em **toda** linha: credencial nasce oculta e o
+/// olho revela; item comum nasce visível e o olho oculta. Além de ser o que o
+/// usuário espera de um olho, isso mantém a faixa da direita com a mesma
+/// largura em todas as linhas — se o botão só existisse nas de segredo,
+/// fixar/excluir mudariam de posição de uma linha para a outra e o bug 2
+/// voltaria pela lateral.
 struct ItemRow: View {
     let item: ClipboardItem
     let isSelected: Bool
     /// Índice do atalho ⌘1…⌘9, quando aplicável.
     let shortcutIndex: Int?
+    /// Estado do painel, não da linha: assim o `PanelController` zera tudo ao
+    /// fechar e o `LazyVStack` pode reciclar a view sem perder o olho.
+    let isMasked: Bool
     let onCopy: () -> Void
+    let onToggleVisibility: () -> Void
     let onTogglePin: () -> Void
     let onDelete: () -> Void
 
     @State private var hovering = false
 
     private var isPinned: Bool { item.isPinned }
-    private var kindColor: Color { Theme.color(for: item.kind) }
+    private var kindColor: Color { item.isSecret ? Theme.secret : Theme.color(for: item.kind) }
     private var isHighlighted: Bool { hovering || isSelected }
 
-    /// Largura reservada à direita — constante, independente de hover.
-    private static let accessoryWidth: CGFloat = 78
+    /// Largura reservada à direita — constante, independente de hover e de o
+    /// item ser ou não credencial. Quatro vagas de 22 pt com 2 pt de espaço.
+    private static let accessoryWidth: CGFloat = 94
 
     var body: some View {
         ZStack(alignment: .trailing) {
@@ -44,11 +56,14 @@ struct ItemRow: View {
         .onHover { hovering = $0 }
         .contextMenu {
             Button("Copiar", action: onCopy)
+            Button(isMasked ? "Mostrar" : "Ocultar", action: onToggleVisibility)
             Button(isPinned ? "Desafixar" : "Fixar", action: onTogglePin)
             Divider()
             Button("Excluir", role: .destructive, action: onDelete)
         }
-        .help(item.preview)
+        // O tooltip mostrava 240 caracteres do conteúdo — é o vazamento mais
+        // silencioso que existia aqui, porque aparece sem clique nenhum.
+        .help(isMasked ? (item.secret?.label ?? "") : item.preview)
     }
 
     private var content: some View {
@@ -56,11 +71,11 @@ struct ItemRow: View {
             icon
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.preview)
-                    .font(item.kind == .code ? .system(size: 12.5, design: .monospaced) : .system(size: 12.5))
+                Text(isMasked ? item.maskedPreview : item.preview)
+                    .font(monospaced ? .system(size: 12.5, design: .monospaced) : .system(size: 12.5))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(isMasked ? .secondary : .primary)
 
                 HStack(spacing: 5) {
                     if isPinned {
@@ -70,7 +85,10 @@ struct ItemRow: View {
                     }
                     Text(RelativeTime.string(from: item.copiedAt))
                     Text("·")
-                    Text(item.lineCount > 1 ? "\(item.lineCount) linhas" : item.kind.label)
+                    // Para credencial, o rótulo do detector ("Token do GitLab")
+                    // diz o que o usuário precisa saber sem revelar nada.
+                    Text(subtitle)
+                        .foregroundStyle(item.isSecret ? Theme.secret : .secondary)
                 }
                 .font(.system(size: 10.5))
                 .foregroundStyle(.secondary)
@@ -84,12 +102,29 @@ struct ItemRow: View {
         .contentShape(Rectangle())
     }
 
+    private var monospaced: Bool { item.kind == .code || isMasked }
+
+    private var subtitle: String {
+        if let secret = item.secret { return secret.label }
+        return item.lineCount > 1 ? "\(item.lineCount) linhas" : item.kind.label
+    }
+
     private var accessories: some View {
         HStack(spacing: 2) {
             Text(shortcutIndex.map { "⌘\($0)" } ?? "")
                 .font(.system(size: 10, weight: .medium, design: .rounded))
                 .foregroundStyle(.tertiary)
                 .frame(width: 22, alignment: .trailing)
+
+            IconButton(
+                symbol: isMasked ? "eye" : "eye.slash",
+                help: isMasked ? "Mostrar (⌘E)" : "Ocultar (⌘E)",
+                tint: item.isSecret ? Theme.secret : Theme.accent,
+                action: onToggleVisibility
+            )
+            // Numa credencial o olho fica sempre legível: é a ação que o
+            // usuário vai querer ali, não um extra que aparece no hover.
+            .opacity(item.isSecret || isHighlighted ? 1 : 0.35)
 
             IconButton(
                 symbol: isPinned ? "pin.slash.fill" : "pin",
@@ -111,10 +146,19 @@ struct ItemRow: View {
             .fill(kindColor.opacity(0.16))
             .frame(width: 28, height: 28)
             .overlay(
-                Image(systemName: item.kind.symbol)
+                Image(systemName: symbolName)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(kindColor)
             )
+    }
+
+    /// Credencial troca o ícone de tipo por um cadeado — fechado enquanto
+    /// mascarada, aberto enquanto exposta, para não restar dúvida do que está
+    /// na tela. Item comum mantém o ícone do tipo mesmo oculto: ocultá-lo é
+    /// preferência de exibição, não classificação.
+    private var symbolName: String {
+        guard item.isSecret else { return item.kind.symbol }
+        return isMasked ? "lock.fill" : "lock.open.fill"
     }
 
     private var background: some View {

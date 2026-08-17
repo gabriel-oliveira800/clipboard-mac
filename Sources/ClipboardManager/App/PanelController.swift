@@ -61,6 +61,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         history.query = ""
         history.reload()
         state.selectedIndex = 0
+        state.resetVisibility()
 
         panel.layoutIfNeeded()
         position(panel)
@@ -73,6 +74,8 @@ final class PanelController: NSObject, NSWindowDelegate {
         removeKeyMonitor()
         panel?.orderOut(nil)
         history.query = ""
+        // Revelar vale só enquanto o painel está aberto.
+        state.resetVisibility()
 
         guard restoringFocus, let previousApp, !previousApp.isTerminated else { return }
         if #available(macOS 14.0, *) {
@@ -101,6 +104,10 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.hidesOnDeactivate = false
         panel.animationBehavior = .utilityWindow
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        // O painel some de captura de tela, gravação e compartilhamento de
+        // tela. Mascarar credencial não adianta se um ⇧⌘4 — ou o Zoom aberto do
+        // outro lado — leva a lista inteira junto.
+        panel.sharingType = .none
         panel.delegate = self
         return panel
     }
@@ -238,6 +245,10 @@ final class PanelController: NSObject, NSWindowDelegate {
             guard let selected else { return true }
             history.togglePin(selected)
             state.clampSelection(count: history.visibleItems.count)
+            return true
+        case "e":
+            guard let selected else { return true }
+            state.toggleVisibility(selected.id)
             return true
         case "\u{8}", "\u{7f}":   // ⌘⌫
             guard let selected else { return true }
